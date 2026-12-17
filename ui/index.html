@@ -86,6 +86,7 @@
         padding: 5px 8px; font-family: inherit; font-size: 12px;
     }
     input[type="number"] { width: 80px; text-align: right; }
+    input#n_indicatorId { width: 112px; }
     input[type="text"] { width: 150px; }
     input.wide { width: 100%; margin-top: 6px; }
     input:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(180, 140, 255, 0.15); }
@@ -158,6 +159,20 @@
         </div>
     </div>
 
+    <div class="section-title">Buff icon</div>
+    <div class="card">
+        <div class="row">
+            <div class="label">Show buff icon<small>A buff icon in your own buff bar while SuperFlex is on, or while you hold the hotkey. Only you see it; the server is never told.</small>
+                <div id="indicatorState" class="state idle"></div>
+            </div>
+            <div id="t_showIndicator" class="toggle" title="Buff icon on / off"></div>
+        </div>
+        <div class="row">
+            <div class="label">Buff id<small>Which buff's icon to show. <code>99070034</code> = Feather Fall (feather). Any buff id works; Speedster uses <code>4620</code>.</small></div>
+            <input id="n_indicatorId" type="number" min="1" max="2147483647" step="1">
+        </div>
+    </div>
+
     <div class="section-title">Window</div>
     <div class="card">
         <div class="row">
@@ -205,6 +220,11 @@
         const hk = st.hotkeyStatus || 'off';
         if (!st.hotkey) setState($('hotkeyState'), 'Hotkey: off', 'idle');
         else setState($('hotkeyState'), 'Hotkey ' + st.hotkey + ' (' + st.hotkeyMode + '): ' + hk, hk === 'ready' ? 'ok' : (hk === 'starting' ? 'idle' : 'bad'));
+        $('t_showIndicator').classList.toggle('on', st.showIndicator !== false);
+        setField($('n_indicatorId'), st.indicatorAbnormalityId || st.indicatorDefault || 99070034);
+        if (st.showIndicator === false) setState($('indicatorState'), 'Off', 'idle');
+        else if (st.indicatorShown) setState($('indicatorState'), 'Showing in your buff bar now', 'ok');
+        else setState($('indicatorState'), st.enabled ? (st.inGame ? 'Shows a moment after you appear in the world' : 'Shows when you are in the game') : 'Shows when SuperFlex is on', 'idle');
         const uk = st.uiKeyStatus || 'off';
         if (!st.uiHotkey) setState($('uiKeyState'), 'Off: /8 flex ui opens this window', 'idle');
         else setState($('uiKeyState'), st.uiHotkey + ': ' + uk, uk === 'ready' ? 'ok' : 'bad');
@@ -274,6 +294,18 @@
     bindSave('s_hotkeyMode', 'hotkeyMode');
     bindSave('s_ahkPath', 'ahkPath');
     bindSave('s_uiHotkey', 'uiHotkey');
+    $('t_showIndicator').addEventListener('click', () => {
+        st.showIndicator = st.showIndicator === false;
+        render();
+        ipcRenderer.send('superflex-save', { showIndicator: st.showIndicator });
+    });
+    const indId = $('n_indicatorId');
+    indId.addEventListener('change', () => {
+        const v = Math.trunc(Number(indId.value));
+        if (v >= 1 && v <= 2147483647) ipcRenderer.send('superflex-save', { indicatorAbnormalityId: String(v) });
+        else { indId.value = st.indicatorAbnormalityId || 99070034; }
+    });
+    indId.addEventListener('keydown', e => { if (e.key === 'Enter') indId.blur(); });
     $('btn_reloadhk').addEventListener('click', () => ipcRenderer.send('superflex-reloadhk'));
     $('btn_close').addEventListener('click', () => ipcRenderer.send('superflex-close'));
 

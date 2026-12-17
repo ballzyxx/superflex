@@ -6,7 +6,7 @@ The server decides what hits you from where it thinks you are. While SuperFlex i
 
 ## Window
 
-**Ctrl+Shift+I** (or `/8 flex ui`) opens a window like Speedster's: on/off, the height (slider, number, quick buttons 150 / 250 / 350 / 500 / 1000), the game hotkey, and the window key. Changes save at once.
+**Ctrl+Shift+I** (or `/8 flex ui`) opens a window like Speedster's: on/off, the height (slider, number, quick buttons 150 / 250 / 350 / 500 / 1000), the game hotkey, the buff icon, and the window key. Changes save at once.
 
 ## Game hotkey
 
@@ -15,6 +15,10 @@ Set any key in the window or with `/8 flex hotkey F6` (mouse 4 = `XButton1`, mou
 - **toggle**: each press switches SuperFlex on or off.
 - **hold**: SuperFlex is on only while you hold the key.
 
+## Buff icon
+
+While SuperFlex is on (or while you hold the hotkey in hold mode) a buff icon shows in your own buff bar, like Speedster's: **Feather Fall** (`99070034`, a feather) by default. Only you see it; it is a picture in your game, the server is never told. It comes back by itself after every loading screen. `/8 flex ind` turns it on or off, `/8 flex ind 4620` shows another buff's icon instead (any buff id), and the window has the same switch.
+
 ## Commands
 
 Toolbox (/8) | What it does
@@ -22,11 +26,13 @@ Toolbox (/8) | What it does
 **flex** | Turns SuperFlex on or off.
 **flex on** / **flex off** | Turns it on / off.
 **flex h `number`** | Sets the height (1 to 2000, default 350).
-**flex s** | Shows whether it is on, the height, what the server has you at, and the keys.
+**flex s** | Shows whether it is on, the height, what the server has you at, the keys and the buff icon.
 **flex ui** | Opens the window.
 **flex hotkey `key`** / **flex hotkey off** | Sets the game hotkey / turns it off. Without a key: starts it again.
 **flex hotkeymode toggle** / **hold** | How the hotkey works.
 **flex uihotkey `keys`** / **flex uihotkey off** | Sets the window key (default `Control+Shift+I`).
+**flex ind** | Turns the buff icon on or off.
+**flex ind `id`** | Shows that buff's icon instead (default `99070034`, Feather Fall).
 
 `superflex` works in place of `flex` too.
 

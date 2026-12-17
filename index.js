@@ -16,6 +16,10 @@
 //
 // 1.1.0 (§206): a window like Speedster's (/8 flex ui, window key Ctrl+Shift+I by default) and a game hotkey through
 // AutoHotkey v2 (toggle, or hold = on only while held), which works only while this TERA window is in front.
+//
+// 1.2.0 (§210): a buff icon only you see (like Speedster's) while SuperFlex is on, or while you hold the hotkey.
+// Default "Feather Fall" (99070034): a feather icon nothing on this server gives you. It is a picture in your own
+// buff bar only; the server is never told about it.
 
 const path = require('path');
 const fs = require('fs');
@@ -74,6 +78,9 @@ const UI_W = 460;
 const UI_H = 880;
 const UI_MIN_W = 380;
 const UI_MIN_H = 480;
+const INDICATOR_DEFAULT = 99070034; // Feather Fall
+const INDICATOR_MAX_ID = 0x7fffffff;
+const INDICATOR_DELAY_MS = 800;     // the game takes a fake buff only a moment after you appear
 const AHK_DEFAULTS = ['%ProgramFiles%\\AutoHotkey\\v2\\AutoHotkey64.exe', '%ProgramFiles%\\AutoHotkey\\v2\\AutoHotkey.exe',
 	'%ProgramFiles%\\AutoHotkey\\AutoHotkey64.exe', '%ProgramFiles%\\AutoHotkey\\AutoHotkey.exe'];
 
@@ -125,6 +132,9 @@ module.exports = function SuperFlex(mod) {
 	let lastSkillAt = 0;
 	let errorShown = false;
 	let active = true;
+	let indicatorShown = 0;     // buff id the game shows now (0 = none)
+	let indicatorReady = false; // you have appeared in the world and the game takes fake buffs
+	let indicatorTimer = null;
 
 	const msg = text => { try { mod.command.message(text); } catch (e) { /* not in game */ } };
 
@@ -269,7 +279,51 @@ module.exports = function SuperFlex(mod) {
 	function status() {
 		msg(`SuperFlex is ${mod.settings.enabled ? 'on' : 'off'}, height ${height()}; ${whereText()}.`);
 		msg(hotkeyLine());
+		msg(indicatorLine());
 		if (mod.settings.enabled && invincibleModeOn()) msg(INV_WARNING);
+	}
+
+	// ---- buff icon (only you see it): shown while SuperFlex is on, like Speedster's indicator ----
+	const indicatorId = () => {
+		const n = Math.trunc(Number(mod.settings.indicatorAbnormalityId));
+		return n >= 1 && n <= INDICATOR_MAX_ID ? n : 0;
+	};
+	const wantIndicator = () => !!(mod.settings.enabled && mod.settings.showIndicator !== false && indicatorId());
+	// a packet to your own game only; the server never hears of it
+	function sendIndicator(on, id) {
+		try {
+			const me = mod.game.me.gameId;
+			if (!me) return false;
+			if (on) return mod.send('S_ABNORMALITY_BEGIN', '*', { target: me, source: me, id, duration: BigInt(INDICATOR_MAX_ID), stacks: 1, hitCylinderId: 0, unk3: 0 }) !== false;
+			return mod.send('S_ABNORMALITY_END', '*', { target: me, id }) !== false;
+		} catch (e) {
+			mod.error(`SuperFlex: the buff icon could not be ${on ? 'shown' : 'taken away'}`);
+			mod.error(e);
+			return false;
+		}
+	}
+	// make the icon match: show it, take it away, or swap it when the buff id changed while it was shown
+	function refreshIndicator() {
+		if (!active || !indicatorReady || !mod.game.isIngame) return;
+		const want = wantIndicator() ? indicatorId() : 0;
+		if (want === indicatorShown) return;
+		if (indicatorShown) {
+			sendIndicator(false, indicatorShown);
+			indicatorShown = 0;
+		}
+		if (want && sendIndicator(true, want)) indicatorShown = want;
+	}
+	function resetIndicator() {
+		indicatorShown = 0; // the game drops fake buffs at every loading screen
+		indicatorReady = false;
+		if (indicatorTimer) {
+			try { mod.clearTimeout(indicatorTimer); } catch (e) { /* gone */ }
+			indicatorTimer = null;
+		}
+	}
+	function indicatorLine() {
+		if (mod.settings.showIndicator === false) return 'Buff icon: off (/8 flex ind turns it on).';
+		return `Buff icon: ${indicatorId() || INDICATOR_DEFAULT}${indicatorId() === INDICATOR_DEFAULT ? ' (Feather Fall)' : ''}, shown while SuperFlex is on${indicatorShown ? ' (showing now)' : ''}.`;
 	}
 
 	// how: 'command' / 'window' / 'hotkey' (saved, chat line) or 'hold' (hold-mode key: not saved, no chat line)
@@ -277,6 +331,7 @@ module.exports = function SuperFlex(mod) {
 		const hold = how === 'hold';
 		mod.settings.enabled = !!on;
 		if (!hold) mod.saveSettings();
+		refreshIndicator();
 		const now = active && refresh();
 		if (!hold) {
 			msg(on
@@ -534,6 +589,8 @@ module.exports = function SuperFlex(mod) {
 			where: whereText(), inGame: !!(mod.game && mod.game.isIngame),
 			hotkey: String(mod.settings.hotkey || ''), hotkeyMode: hotkeyMode(), ahkPath: String(mod.settings.ahkPath || ''), hotkeyStatus,
 			uiHotkey: String(mod.settings.uiHotkey || ''), uiKeyStatus, invincible: invincibleModeOn(),
+			showIndicator: mod.settings.showIndicator !== false, indicatorAbnormalityId: indicatorId() || INDICATOR_DEFAULT,
+			indicatorDefault: INDICATOR_DEFAULT, indicatorShown: !!indicatorShown,
 		};
 	}
 	function pushState() {
@@ -602,6 +659,12 @@ module.exports = function SuperFlex(mod) {
 		if (!patch || typeof patch !== 'object') return;
 		const s = mod.settings;
 		const before = { hotkey: s.hotkey, hotkeyMode: hotkeyMode(), ahkPath: s.ahkPath, uiHotkey: s.uiHotkey };
+		if (typeof patch.showIndicator === 'boolean') s.showIndicator = patch.showIndicator;
+		if (patch.indicatorAbnormalityId !== undefined) {
+			const raw = String(patch.indicatorAbnormalityId).trim();
+			const n = Number(raw);
+			if (/^\d{1,10}$/.test(raw) && n >= 1 && n <= INDICATOR_MAX_ID) s.indicatorAbnormalityId = n;
+		}
 		if (patch.hotkey !== undefined) {
 			const k = cleanKey(patch.hotkey);
 			if (k === null) hotkeyStatus = 'that key name is not allowed';
@@ -619,12 +682,14 @@ module.exports = function SuperFlex(mod) {
 		mod.saveSettings();
 		if (s.hotkey !== before.hotkey || hotkeyMode() !== before.hotkeyMode || s.ahkPath !== before.ahkPath) startHotkey();
 		if (s.uiHotkey !== before.uiHotkey) registerUiKey();
+		refreshIndicator();
 		pushState();
 	}
 
 	// ---- chat commands ----
 	const HELP = 'SuperFlex commands: /8 flex (on/off), /8 flex on, /8 flex off, /8 flex h [number] (height), /8 flex s (status), '
-		+ '/8 flex ui (window), /8 flex hotkey [key or off], /8 flex hotkeymode toggle|hold, /8 flex uihotkey [keys or off].';
+		+ '/8 flex ui (window), /8 flex hotkey [key or off], /8 flex hotkeymode toggle|hold, /8 flex uihotkey [keys or off], '
+		+ '/8 flex ind (buff icon on/off), /8 flex ind [buff id].';
 	mod.command.add(['flex', 'superflex'], (...args) => {
 		const a = String(args[0] || '').toLowerCase();
 		const rest = args.slice(1).join(' ').trim();
@@ -666,13 +731,38 @@ module.exports = function SuperFlex(mod) {
 			msg(acc ? `SuperFlex window key: ${acc} (${uiKeyStatus}).` : 'SuperFlex window key off; /8 flex ui opens the window.');
 			return;
 		}
+		if (a === 'ind' || a === 'indicator' || a === 'icon') {
+			if (rest) {
+				const n = Number(rest);
+				if (!/^\d{1,10}$/.test(rest) || n < 1 || n > INDICATOR_MAX_ID) {
+					return msg(`"${rest.replace(/[<>&]/g, '')}" is not a buff id. Example: /8 flex ind ${INDICATOR_DEFAULT} (Feather Fall). On/off: /8 flex ind`);
+				}
+				applyPatch({ indicatorAbnormalityId: n, showIndicator: true });
+			} else {
+				applyPatch({ showIndicator: mod.settings.showIndicator === false });
+			}
+			msg(indicatorLine());
+			return;
+		}
 		msg(HELP);
+	});
+
+	// the game drops fake buffs at every loading screen: show the icon again a moment after you appear
+	mod.hook('S_SPAWN_ME', 'raw', () => {
+		resetIndicator();
+		indicatorTimer = mod.setTimeout(() => {
+			indicatorTimer = null;
+			indicatorReady = true;
+			refreshIndicator();
+			pushState();
+		}, INDICATOR_DELAY_MS);
 	});
 
 	mod.game.on('enter_game', () => {
 		sent = null;
 		lastLoc = null;
 		lastOutName = null;
+		resetIndicator();
 		const key = cleanKey(mod.settings.hotkey);
 		if (key && hotkeyMode() === 'hold') msg(`SuperFlex: hold ${key} to go ${height()} up.`);
 		else if (mod.settings.enabled) msg(`SuperFlex on: the server sees you ${height()} higher. /8 flex turns it off.`);
@@ -692,6 +782,7 @@ module.exports = function SuperFlex(mod) {
 		sent = null;
 		lastLoc = null;
 		lastOutName = null;
+		resetIndicator();
 		pushState();
 	});
 
@@ -701,6 +792,11 @@ module.exports = function SuperFlex(mod) {
 	if (cleanKey(mod.settings.hotkey)) startHotkey();
 
 	this.destructor = () => {
+		// unload / reload while in the game: take the icon away (a closed connection just drops it)
+		if (indicatorShown && mod.game.isIngame) {
+			try { mod.send('S_ABNORMALITY_END', '*', { target: mod.game.me.gameId, id: indicatorShown }); } catch (e) { /* connection gone */ }
+		}
+		resetIndicator();
 		active = false;
 		stopHotkey(false);
 		unregisterUiKey();

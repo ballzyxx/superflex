@@ -11,6 +11,8 @@ const DefaultSettings = {
 	uiY: null,
 	uiWidth: 460,
 	uiHeight: 880,
+	showIndicator: true,       // 1.2.0: buff icon only you see while SuperFlex is on
+	indicatorAbnormalityId: 99070034, // Feather Fall
 };
 
 const okKey = v => typeof v === 'string' && v.length <= 40 && /^[A-Za-z0-9_+^!#*~$<>& -]*$/.test(v) && !v.includes('::');
@@ -29,5 +31,7 @@ module.exports = function MigrateSettings(fromVer, toVer, settings) {
 	if (okAccel(settings.uiHotkey)) out.uiHotkey = settings.uiHotkey;
 	for (const k of ['uiX', 'uiY']) if (Number.isFinite(settings[k])) out[k] = Math.round(settings[k]);
 	for (const k of ['uiWidth', 'uiHeight']) if (Number.isFinite(settings[k]) && settings[k] >= 300 && settings[k] <= 4000) out[k] = Math.round(settings[k]);
+	if (typeof settings.showIndicator === 'boolean') out.showIndicator = settings.showIndicator;
+	if (Number.isInteger(settings.indicatorAbnormalityId) && settings.indicatorAbnormalityId >= 1 && settings.indicatorAbnormalityId <= 0x7fffffff) out.indicatorAbnormalityId = settings.indicatorAbnormalityId;
 	return out;
 };

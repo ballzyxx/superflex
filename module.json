@@ -1,13 +1,13 @@
 {
     "name": "superflex",
     "author": "ballzyxx",
-    "description": "SuperFlex: the server sees you higher than you are (350 by default), so attacks pass under you. Window: Ctrl+Shift+I or /8 flex ui",
-    "version": "1.1.0",
+    "description": "SuperFlex: the server sees you higher than you are (350 by default), so attacks pass under you. Window: Ctrl+Shift+I or /8 flex ui. Buff icon while on.",
+    "version": "1.2.0",
     "options": {
         "cliName": "SuperFlex",
         "guiName": "SuperFlex",
         "settingsFile": "config.json",
-        "settingsVersion": 2,
+        "settingsVersion": 3,
         "settingsMigrator": "settings_migrator.js"
     },
     "servers": [
