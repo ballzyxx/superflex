@@ -20,9 +20,18 @@
 // 1.2.0 (§210): a buff icon only you see (like Speedster's) while SuperFlex is on, or while you hold the hotkey.
 // Default "Feather Fall" (99070034): a feather icon nothing on this server gives you. It is a picture in your own
 // buff bar only; the server is never told about it.
+//
+// 1.3.0 (§211): instant height. Turning it on or off (key press, key release, command, window) tells the server at
+// once, in whatever state you are, with the message your own game would send in that state: standing or running
+// (C_PLAYER_LOCATION), in a skill (C_NOTIFY_LOCATION_IN_ACTION / _IN_DASH, at the spot the skill has carried you to),
+// knocked down / staggered (C_UPDATE_REACTION_POS). While it is on and the server moves you itself (pull, knockback,
+// stun, teleport, revive, new zone), your raised spot is sent again straight away. Waits only while a skill you asked
+// for has not started yet and while you are in the air; nothing while dead, flying a mount or climbing.
+// Knockdown positions inside hit messages (S_EACH_SKILL_RESULT) are lowered for your game too. /8 flex instant = off.
 
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const { spawn } = require('child_process');
 
 let electron = null;
@@ -46,6 +55,9 @@ const OUT = {
 };
 const SKILL_OUT = new Set(['C_START_SKILL', 'C_START_TARGETED_SKILL', 'C_START_COMBO_INSTANT_SKILL', 'C_START_INSTANCE_SKILL',
 	'C_START_INSTANCE_SKILL_EX', 'C_PRESS_SKILL', 'C_NOTIFY_LOCATION_IN_ACTION', 'C_NOTIFY_LOCATION_IN_DASH']);
+// asking the server to start a skill (it answers with S_ACTION_STAGE)
+const START_OUT = new Set(['C_START_SKILL', 'C_START_TARGETED_SKILL', 'C_START_COMBO_INSTANT_SKILL', 'C_START_INSTANCE_SKILL',
+	'C_START_INSTANCE_SKILL_EX', 'C_PRESS_SKILL']);
 
 // Server -> client: [field that must be you (null = always you), vec3 fields that may echo your raised height]
 const IN = {
@@ -81,6 +93,25 @@ const UI_MIN_H = 480;
 const INDICATOR_DEFAULT = 99070034; // Feather Fall
 const INDICATOR_MAX_ID = 0x7fffffff;
 const INDICATOR_DELAY_MS = 800;     // the game takes a fake buff only a moment after you appear
+// 1.3.0 instant height
+const INSTANT_GAP_MS = 100;         // re-sends after server moves: at most one this often
+const REASSERT_LIMIT = 8;           // at most this many re-sends after server moves in REASSERT_WINDOW_MS, then a pause
+const REASSERT_WINDOW_MS = 2000;
+const REASSERT_PAUSE_MS = 3000;
+const REASSERT_DELAY_MS = 30;       // after a server move: a moment for the game to take it first
+const SPAWN_DELAY_MS = 600;         // after a loading screen / revive spot
+const PENDING_SKILL_MS = 600;       // a skill was asked for and the server has not started it yet: wait (a stop could cancel it)
+const AIRBORNE_WAIT_MS = 2500;      // jumping / falling: wait for the landing
+const RETRY_MS = 50;
+const MOVE_FRESH_MS = 5000;         // a run / walk / swim message this recent: you are still moving (sent about every 0.1 s)
+const FLYING_FRESH_MS = 3000;
+const ACTION_MAX_MS = 60000;        // a skill with no end message after this long is forgotten
+const REACTION_MIN_MS = 500;
+const REACTION_MAX_MS = 6000;
+const MAX_TRAVEL = 1500;            // a skill or knockback never carries you further than this (guard for odd data)
+const AIR_TYPES = new Set([2, 5, 6, 10]);  // C_PLAYER_LOCATION types while jumping / falling
+const KEEP_TYPES = new Set([0, 1, 8, 9]);  // running, walking, swimming: re-send with the same type
+const PROBE_A = 0x1122334455667788n, PROBE_B = 0x0f1e2d3c4b5a6978n;
 const AHK_DEFAULTS = ['%ProgramFiles%\\AutoHotkey\\v2\\AutoHotkey64.exe', '%ProgramFiles%\\AutoHotkey\\v2\\AutoHotkey.exe',
 	'%ProgramFiles%\\AutoHotkey\\AutoHotkey64.exe', '%ProgramFiles%\\AutoHotkey\\AutoHotkey.exe'];
 
@@ -115,6 +146,7 @@ function cleanAccel(raw) {
 
 const isVec = v => !!v && typeof v.x === 'number' && typeof v.y === 'number' && typeof v.z === 'number'
 	&& Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z) && !(v.x === 0 && v.y === 0 && v.z === 0);
+const copyVec = v => ({ x: v.x, y: v.y, z: v.z });
 
 module.exports = function SuperFlex(mod) {
 	const d = mod.dispatch;
@@ -135,6 +167,20 @@ module.exports = function SuperFlex(mod) {
 	let indicatorShown = 0;     // buff id the game shows now (0 = none)
 	let indicatorReady = false; // you have appeared in the world and the game takes fake buffs
 	let indicatorTimer = null;
+	// 1.3.0 instant height: what you are doing, as the server sees it (real heights)
+	let action = null;          // your skill the server runs: { id, skill, stage, loc, w, at, speed, anim, dash, fix }
+	let reaction = null;        // knockdown / stagger: { id, skill, stage, loc, w, at, speed, anim, until, fix }
+	let spot = null;            // best-known real spot: { loc, w, at }
+	let clock = null;           // the game's clock: { time, at }
+	let pendingSkillAt = 0;     // a skill was asked for, no S_ACTION_STAGE yet
+	let airborneAt = 0;
+	let flyingAt = 0;
+	let climbing = false;
+	let fearUntil = 0;
+	let instantTimer = null;
+	let instantTries = 0;
+	let lastPushAt = 0;
+	let reassertStart = 0, reassertCount = 0, reassertPauseUntil = 0;
 
 	const msg = text => { try { mod.command.message(text); } catch (e) { /* not in game */ } };
 
@@ -147,7 +193,19 @@ module.exports = function SuperFlex(mod) {
 		}
 	}
 
-	// opcode -> { name, id, who, fields } for the messages this patch has (who: field that must be you, or null)
+	// Where the "who" field (an 8-byte game id) sits in a message, found by writing two test messages; null = not fixed
+	// (then the whole message is read). Lets SuperFlex skip other people's and monsters' messages without reading them.
+	function whoOffset(id, who) {
+		try {
+			const find = (b, v) => { for (let i = 4; i + 8 <= b.length; i++) if (b.readBigUInt64LE(i) === v) return i; return -1; };
+			const a = find(d.protocol.write(id, { [who]: PROBE_A }), PROBE_A);
+			const b = find(d.protocol.write(id, { [who]: PROBE_B, reaction: { animSeq: [{ duration: 1, distance: 1 }, { duration: 2, distance: 2 }] } }), PROBE_B);
+			return a >= 4 && a === b ? a : null;
+		} catch (e) {
+			return null;
+		}
+	}
+	// opcode -> { name, id, who, whoAt, fields } for the messages this patch has (who: field that must be you, or null)
 	function table(src, withWho) {
 		const map = new Map();
 		for (const [name, spec] of Object.entries(src)) {
@@ -156,12 +214,23 @@ module.exports = function SuperFlex(mod) {
 			let id;
 			try { id = d.resolve(name, '*'); } catch (e) { continue; }
 			if (!id || !id.definition || !id.definition.readable || !id.definition.writeable) continue;
-			map.set(code, withWho ? { name, id, who: spec[0], fields: spec[1] } : { name, id, who: null, fields: spec });
+			map.set(code, withWho ? { name, id, who: spec[0], whoAt: spec[0] ? whoOffset(id, spec[0]) : null, fields: spec[1] } : { name, id, who: null, fields: spec });
 		}
 		return map;
 	}
 	const outCodes = table(OUT, false);
 	const inCodes = table(IN, true);
+	// hits: knockdowns and staggers start here (reaction); thousands a second in big fights, so only yours are read
+	const hitInfo = table({ S_EACH_SKILL_RESULT: ['target', []] }, true);
+	const hitCode = d.protocolMap.name.get('S_EACH_SKILL_RESULT');
+	const hit = hitInfo.get(hitCode) || null;
+	const isMe = (data, at) => {
+		if (at === null || at === undefined) return true; // not known where: read it
+		let me;
+		try { me = mod.game.me.gameId; } catch (e) { return true; }
+		if (!me) return true;
+		return data.length >= at + 8 && data.readBigUInt64LE(at) === BigInt(me);
+	};
 
 	// ---- outgoing: raise ----
 	function raise(data) {
@@ -183,8 +252,10 @@ module.exports = function SuperFlex(mod) {
 			lastLoc = {
 				loc: { x: here.x, y: here.y, z: here.z }, w: ev.w, lookDirection: ev.lookDirection, type: ev.type,
 				jumpDistance: ev.jumpDistance, inShuttle: ev.inShuttle, time: ev.time, at: Date.now(),
+				dest: isVec(ev.dest) ? { x: ev.dest.x, y: ev.dest.y, z: ev.dest.z } : { x: here.x, y: here.y, z: here.z },
 			};
 		}
+		try { trackOut(info.name, ev, here); } catch (e) { reportError('following your position', e); }
 		if (!offset) return data;
 
 		for (const f of info.fields) if (isVec(ev[f])) ev[f].z += offset;
@@ -200,21 +271,58 @@ module.exports = function SuperFlex(mod) {
 		return true;
 	}
 
+	// Also follows what you are doing (skill, knockdown, server moves) for the instant height, also while SuperFlex is off.
 	function unraise(data) {
-		if (!sent || !sent.offset || !Buffer.isBuffer(data) || data.length < 4) return data;
-		const info = inCodes.get(data.readUInt16LE(2));
+		if (!Buffer.isBuffer(data) || data.length < 4) return data;
+		const code = data.readUInt16LE(2);
+		if (hit && code === hitCode) return onHit(data);
+		const info = inCodes.get(code);
 		if (!info) return data;
+		if (info.who && !isMe(data, info.whoAt)) return data; // someone else: not read at all
 
 		const ev = d.protocol.parse(info.id, data);
 		if (info.who && !mod.game.me.is(ev[info.who])) return data;
-		if (info.name === 'S_LOAD_TOPO' && ev.zone !== mod.game.me.zone) { // a new zone: nothing there is an echo
-			sent = null;
-			if (win) pushState();
-			return data;
+		if (info.name === 'S_LOAD_TOPO') {
+			action = null;
+			reaction = null;
+			pendingSkillAt = 0;
+			airborneAt = 0;
+			climbing = false;
+			fearUntil = 0;
+			if (ev.zone !== mod.game.me.zone) { // a new zone: nothing there is an echo
+				sent = null;
+				if (win) pushState();
+				return data;
+			}
 		}
 		let changed = false;
-		for (const f of info.fields) if (lower(ev[f])) changed = true;
+		if (sent && sent.offset) for (const f of info.fields) if (lower(ev[f])) changed = true;
+		try { trackIn(info.name, ev, changed); } catch (e) { reportError('following your position', e); }
 		return changed ? d.protocol.write(info.id, ev) : data;
+	}
+
+	// a hit on you: a knockdown / stagger moves you (reaction). Its position is lowered for your game like the others.
+	function onHit(data) {
+		if (!isMe(data, hit.whoAt)) return data;
+		const ev = d.protocol.parse(hit.id, data);
+		if (!mod.game.me.is(ev.target)) return data;
+		const r = ev.reaction;
+		if (!r || !r.enable) return data;
+		let changed = false;
+		if (sent && sent.offset && lower(r.loc)) changed = true;
+		try {
+			const now = Date.now();
+			const loc = isVec(r.loc) ? copyVec(r.loc) : (spot ? copyVec(spot.loc) : null);
+			if (loc) {
+				const total = (r.animSeq || []).reduce((s, a) => s + Math.max(0, Number(a.duration) || 0), 0);
+				action = null; // a knockdown ends your skill
+				reaction = { id: r.id, skill: r.skill, stage: r.stage, loc, w: Number(r.w) || 0, at: now, speed: 1, anim: r.animSeq || [],
+					until: now + Math.min(REACTION_MAX_MS, Math.max(REACTION_MIN_MS, total + 300)), fix: null };
+				setSpot(loc, r.w);
+				if (!changed) serverMoved(REASSERT_DELAY_MS);
+			}
+		} catch (e) { reportError('following a knockdown', e); }
+		return changed ? d.protocol.write(hit.id, ev) : data;
 	}
 
 	// ---- install on the connection ----
@@ -239,7 +347,8 @@ module.exports = function SuperFlex(mod) {
 	d.handle = handle;
 
 	// ---- refresh: tell the server right away when you stand still and switch on/off or change the height ----
-	function refresh() {
+	// (with instant height off, as in 1.2.0)
+	function refreshStill() {
 		if (!mod.game.isIngame || !mod.game.me.alive || !lastLoc) return false;
 		if (lastOutName !== 'C_PLAYER_LOCATION' || Number(lastLoc.type) !== STOP_TYPE) return false;
 		if (Date.now() - lastSkillAt < SKILL_QUIET_MS) return false;
@@ -248,6 +357,227 @@ module.exports = function SuperFlex(mod) {
 			loc: lastLoc.loc, w: lastLoc.w, lookDirection: lastLoc.lookDirection, dest: lastLoc.loc, type: STOP_TYPE,
 			jumpDistance: 0, inShuttle: lastLoc.inShuttle, time: (Number(lastLoc.time) + (now - lastLoc.at)) >>> 0,
 		});
+	}
+	// true = the server was told now (or will be in a moment by itself)
+	function refresh() {
+		return instantOn() ? pushNow(true) : refreshStill();
+	}
+
+	// ---- instant height (1.3.0): tell the server at once, in whatever state you are ----
+	const instantOn = () => mod.settings.instant !== false;
+	function setSpot(loc, w, fromMove = false) {
+		if (!isVec(loc)) return;
+		const ww = Number(w);
+		spot = { loc: copyVec(loc), w: Number.isFinite(ww) ? ww : (spot ? spot.w : 0), at: Date.now(), fromMove };
+	}
+	// the game's own clock (C_PLAYER_LOCATION time), carried on from its last message
+	function gameTime(now) {
+		if (clock) return (clock.time + (now - clock.at)) >>> 0;
+		return Math.floor(os.uptime() * 1000) >>> 0;
+	}
+	// how far a skill or knockdown has carried you after ms (its movement steps, at its speed)
+	function travelled(anim, ms, speed) {
+		let t = Math.max(0, ms) * (speed > 0 ? speed : 1);
+		let sum = 0;
+		for (const a of anim || []) {
+			if (t <= 0) break;
+			const dur = Math.max(0, Number(a.duration) || 0);
+			const dist = Number(a.distance) || 0;
+			if (dur <= 0 || t >= dur) { sum += dist; t -= dur; } else { sum += dist * t / dur; t = 0; }
+		}
+		return Math.max(-MAX_TRAVEL, Math.min(MAX_TRAVEL, sum));
+	}
+	// where a skill / knockdown has you now: its start (or the last spot your game reported in it) plus the movement since
+	function whereNow(a, now) {
+		const base = a.fix || { loc: a.loc, el: 0 };
+		const dist = travelled(a.anim, now - a.at, a.speed) - travelled(a.anim, base.el, a.speed);
+		return { x: base.loc.x + Math.cos(a.w) * dist, y: base.loc.y + Math.sin(a.w) * dist, z: base.loc.z };
+	}
+	function sendPos(name, obj) {
+		try {
+			return mod.send(name, '*', obj) !== false;
+		} catch (e) {
+			reportError('sending your height', e);
+			return false;
+		}
+	}
+	function retry() {
+		if (instantTries++ >= 60) return false; // ~3 s: give up, the next move carries it
+		if (!instantTimer) instantTimer = mod.setTimeout(() => { instantTimer = null; pushNow(false); }, RETRY_MS);
+		return true;
+	}
+	// Sends your spot with the message your game would send in this state; sendServer adds the height (or not, when off).
+	function pushNow(fresh) {
+		if (instantTimer) {
+			try { mod.clearTimeout(instantTimer); } catch (e) { /* gone */ }
+			instantTimer = null;
+		}
+		if (fresh) instantTries = 0;
+		if (!active || !mod.game.isIngame || !mod.game.me.alive) return false;
+		const now = Date.now();
+		if (climbing || now - flyingAt < FLYING_FRESH_MS || now < fearUntil) return false; // the next move carries it
+		if (action && now - action.at > ACTION_MAX_MS) action = null;
+		if (reaction && now > reaction.until) reaction = null;
+		if (reaction) {
+			lastPushAt = now;
+			return sendPos('C_UPDATE_REACTION_POS', { skill: reaction.skill, loc: whereNow(reaction, now) });
+		}
+		if (action) {
+			lastPushAt = now;
+			return sendPos(action.dash ? 'C_NOTIFY_LOCATION_IN_DASH' : 'C_NOTIFY_LOCATION_IN_ACTION',
+				{ skill: action.skill, stage: action.stage, loc: whereNow(action, now), w: action.w });
+		}
+		// a skill on its way (a stop now could cancel it) or in the air (a stop would end the jump): in a moment
+		if (now - pendingSkillAt < PENDING_SKILL_MS || (airborneAt && now - airborneAt < AIRBORNE_WAIT_MS)) return retry();
+		const l = lastLoc;
+		const fromMove = !!(spot && spot.fromMove && l);
+		lastPushAt = now;
+		if (fromMove && now - l.at < MOVE_FRESH_MS && KEEP_TYPES.has(Number(l.type))) {
+			// running / walking / swimming: the same message again from your last spot; your next one follows as usual
+			return sendPos('C_PLAYER_LOCATION', { loc: l.loc, w: l.w, lookDirection: l.lookDirection, dest: l.dest,
+				type: Number(l.type), jumpDistance: 0, inShuttle: !!l.inShuttle, time: gameTime(now) });
+		}
+		const at = spot || (l ? { loc: l.loc, w: l.w } : null);
+		if (!at) return false;
+		return sendPos('C_PLAYER_LOCATION', { loc: at.loc, w: at.w, lookDirection: fromMove ? l.lookDirection : at.w, dest: at.loc,
+			type: STOP_TYPE, jumpDistance: 0, inShuttle: !!(l && l.inShuttle), time: gameTime(now) });
+	}
+	function schedulePush(delay) {
+		if (instantTimer) return; // one is already coming
+		instantTries = 0;
+		const wait = Math.max(0, delay || 0, lastPushAt + INSTANT_GAP_MS - Date.now());
+		instantTimer = mod.setTimeout(() => { instantTimer = null; pushNow(false); }, wait);
+	}
+	// the server put you somewhere itself (at your real height): while on, send your raised spot again
+	function serverMoved(delay) {
+		if (!active || !mod.settings.enabled || !instantOn()) return;
+		const now = Date.now();
+		if (now < reassertPauseUntil) return;
+		if (now - reassertStart > REASSERT_WINDOW_MS) { reassertStart = now; reassertCount = 0; }
+		if (++reassertCount > REASSERT_LIMIT) { reassertPauseUntil = now + REASSERT_PAUSE_MS; return; } // never a storm
+		schedulePush(delay);
+	}
+	function resetInstant() {
+		action = null;
+		reaction = null;
+		spot = null;
+		pendingSkillAt = 0;
+		airborneAt = 0;
+		flyingAt = 0;
+		climbing = false;
+		fearUntil = 0;
+		if (instantTimer) {
+			try { mod.clearTimeout(instantTimer); } catch (e) { /* gone */ }
+			instantTimer = null;
+		}
+	}
+	// what your game told the server (real values, before the height is added)
+	function trackOut(name, ev, here) {
+		const now = Date.now();
+		setSpot(here, typeof ev.w === 'number' ? ev.w : undefined, name === 'C_PLAYER_LOCATION');
+		if (name === 'C_PLAYER_LOCATION') {
+			if (Number.isFinite(Number(ev.time))) clock = { time: Number(ev.time) >>> 0, at: now };
+			reaction = null; // moving by yourself again
+			climbing = false;
+			airborneAt = AIR_TYPES.has(Number(ev.type)) ? now : 0;
+		} else if (name === 'C_PLAYER_FLYING_LOCATION') {
+			flyingAt = now;
+		} else if (name === 'C_END_CLIMBING') {
+			climbing = false;
+		} else if (START_OUT.has(name)) {
+			pendingSkillAt = now;
+			airborneAt = 0;
+		} else if (name === 'C_NOTIFY_LOCATION_IN_ACTION' || name === 'C_NOTIFY_LOCATION_IN_DASH') {
+			if (action) {
+				action.fix = { loc: copyVec(here), el: now - action.at };
+				if (name === 'C_NOTIFY_LOCATION_IN_DASH') action.dash = true;
+			}
+		} else if (name === 'C_UPDATE_REACTION_POS') {
+			if (reaction) reaction.fix = { loc: copyVec(here), el: now - reaction.at };
+		}
+	}
+	// what the server told your game about you (already lowered); lowered = it was an echo of your raised spot
+	function trackIn(name, ev, lowered) {
+		const now = Date.now();
+		const fix = loc => {
+			if (!isVec(loc)) return;
+			if (action) action.fix = { loc: copyVec(loc), el: now - action.at };
+			if (reaction) reaction.fix = { loc: copyVec(loc), el: now - reaction.at };
+		};
+		switch (name) {
+			case 'S_ACTION_STAGE':
+				if (!isVec(ev.loc)) return;
+				pendingSkillAt = 0;
+				reaction = null;
+				action = { id: ev.id, skill: ev.skill, stage: ev.stage, loc: copyVec(ev.loc), w: Number(ev.w) || 0, at: now,
+					speed: Number(ev.speed) > 0 ? Number(ev.speed) : 1, anim: ev.animSeq || [],
+					dash: !!(action && action.id === ev.id && action.dash), fix: null };
+				setSpot(ev.loc, ev.w);
+				if (!lowered) serverMoved(0); // the server runs this skill from your real height: up again inside it
+				return;
+			case 'S_ACTION_END':
+				if (!action || action.id === ev.id) action = null;
+				if (reaction && reaction.id === ev.id) reaction = null;
+				setSpot(ev.loc, ev.w);
+				if (!lowered) serverMoved(REASSERT_DELAY_MS);
+				return;
+			case 'S_INSTANT_DASH':
+				if (action) action.dash = true;
+				fix(ev.loc);
+				setSpot(ev.loc, ev.w);
+				if (!lowered) serverMoved(REASSERT_DELAY_MS);
+				return;
+			case 'S_INSTANT_PULL':
+				if (ev.success === false) return;
+				// falls through
+			case 'S_INSTANT_MOVE':
+			case 'S_PUSHED_BY_SHIELD':
+			case 'S_POSITION_SWAP':
+				fix(ev.loc);
+				setSpot(ev.loc, ev.w);
+				if (!lowered) serverMoved(REASSERT_DELAY_MS);
+				return;
+			case 'S_USER_LOCATION_IN_ACTION':
+				fix(ev.loc);
+				setSpot(ev.loc, ev.w);
+				return;
+			case 'S_AIR_REACTION_END':
+				reaction = null;
+				setSpot(ev.loc);
+				if (!lowered) serverMoved(REASSERT_DELAY_MS);
+				return;
+			case 'S_FEARMOVE_STAGE': // feared: the server walks you around, nothing can be sent until it ends
+				fearUntil = now + 10000;
+				setSpot(ev.loc, ev.w);
+				return;
+			case 'S_FEARMOVE_END':
+				fearUntil = 0;
+				setSpot(ev.loc, ev.w);
+				if (!lowered) serverMoved(REASSERT_DELAY_MS);
+				return;
+			case 'S_CREATURE_LIFE':
+				action = null;
+				reaction = null;
+				if (!ev.alive) return;
+				setSpot(ev.loc);
+				if (!lowered) serverMoved(SPAWN_DELAY_MS); // revived
+				return;
+			case 'S_DEAD_LOCATION':
+				action = null;
+				reaction = null;
+				setSpot(ev.loc);
+				return;
+			case 'S_SPAWN_ME':
+				resetInstant();
+				setSpot(ev.loc, ev.w);
+				if (!lowered) serverMoved(SPAWN_DELAY_MS); // after a loading screen
+				return;
+			case 'S_START_CLIMBING':
+				climbing = true;
+				return;
+			default:
+				return;
+		}
 	}
 
 	// Invincible Mode (HSDN) raises you too; with both on you would go up by both heights.
@@ -280,6 +610,7 @@ module.exports = function SuperFlex(mod) {
 		msg(`SuperFlex is ${mod.settings.enabled ? 'on' : 'off'}, height ${height()}; ${whereText()}.`);
 		msg(hotkeyLine());
 		msg(indicatorLine());
+		msg(instantLine());
 		if (mod.settings.enabled && invincibleModeOn()) msg(INV_WARNING);
 	}
 
@@ -321,6 +652,11 @@ module.exports = function SuperFlex(mod) {
 			indicatorTimer = null;
 		}
 	}
+	function instantLine() {
+		return instantOn()
+			? 'Instant height: on (the server is told at once, also in skills, knockdowns and after pulls; /8 flex instant turns it off).'
+			: 'Instant height: off (the server is told at once only when you stand still; /8 flex instant turns it on).';
+	}
 	function indicatorLine() {
 		if (mod.settings.showIndicator === false) return 'Buff icon: off (/8 flex ind turns it on).';
 		return `Buff icon: ${indicatorId() || INDICATOR_DEFAULT}${indicatorId() === INDICATOR_DEFAULT ? ' (Feather Fall)' : ''}, shown while SuperFlex is on${indicatorShown ? ' (showing now)' : ''}.`;
@@ -331,8 +667,8 @@ module.exports = function SuperFlex(mod) {
 		const hold = how === 'hold';
 		mod.settings.enabled = !!on;
 		if (!hold) mod.saveSettings();
-		refreshIndicator();
 		const now = active && refresh();
+		refreshIndicator();
 		if (!hold) {
 			msg(on
 				? `SuperFlex on: the server sees you ${height()} higher${now ? '' : ' from your next move or skill'}.`
@@ -590,7 +926,7 @@ module.exports = function SuperFlex(mod) {
 			hotkey: String(mod.settings.hotkey || ''), hotkeyMode: hotkeyMode(), ahkPath: String(mod.settings.ahkPath || ''), hotkeyStatus,
 			uiHotkey: String(mod.settings.uiHotkey || ''), uiKeyStatus, invincible: invincibleModeOn(),
 			showIndicator: mod.settings.showIndicator !== false, indicatorAbnormalityId: indicatorId() || INDICATOR_DEFAULT,
-			indicatorDefault: INDICATOR_DEFAULT, indicatorShown: !!indicatorShown,
+			indicatorDefault: INDICATOR_DEFAULT, indicatorShown: !!indicatorShown, instant: instantOn(),
 		};
 	}
 	function pushState() {
@@ -659,6 +995,7 @@ module.exports = function SuperFlex(mod) {
 		if (!patch || typeof patch !== 'object') return;
 		const s = mod.settings;
 		const before = { hotkey: s.hotkey, hotkeyMode: hotkeyMode(), ahkPath: s.ahkPath, uiHotkey: s.uiHotkey };
+		if (typeof patch.instant === 'boolean') s.instant = patch.instant;
 		if (typeof patch.showIndicator === 'boolean') s.showIndicator = patch.showIndicator;
 		if (patch.indicatorAbnormalityId !== undefined) {
 			const raw = String(patch.indicatorAbnormalityId).trim();
@@ -689,7 +1026,7 @@ module.exports = function SuperFlex(mod) {
 	// ---- chat commands ----
 	const HELP = 'SuperFlex commands: /8 flex (on/off), /8 flex on, /8 flex off, /8 flex h [number] (height), /8 flex s (status), '
 		+ '/8 flex ui (window), /8 flex hotkey [key or off], /8 flex hotkeymode toggle|hold, /8 flex uihotkey [keys or off], '
-		+ '/8 flex ind (buff icon on/off), /8 flex ind [buff id].';
+		+ '/8 flex ind (buff icon on/off), /8 flex ind [buff id], /8 flex instant (instant height on/off).';
 	mod.command.add(['flex', 'superflex'], (...args) => {
 		const a = String(args[0] || '').toLowerCase();
 		const rest = args.slice(1).join(' ').trim();
@@ -731,6 +1068,12 @@ module.exports = function SuperFlex(mod) {
 			msg(acc ? `SuperFlex window key: ${acc} (${uiKeyStatus}).` : 'SuperFlex window key off; /8 flex ui opens the window.');
 			return;
 		}
+		if (a === 'instant') {
+			const m = String(args[1] || '').toLowerCase();
+			applyPatch({ instant: m === 'on' ? true : m === 'off' ? false : !instantOn() });
+			msg(instantLine());
+			return;
+		}
 		if (a === 'ind' || a === 'indicator' || a === 'icon') {
 			if (rest) {
 				const n = Number(rest);
@@ -762,7 +1105,9 @@ module.exports = function SuperFlex(mod) {
 		sent = null;
 		lastLoc = null;
 		lastOutName = null;
+		clock = null;
 		resetIndicator();
+		resetInstant();
 		const key = cleanKey(mod.settings.hotkey);
 		if (key && hotkeyMode() === 'hold') msg(`SuperFlex: hold ${key} to go ${height()} up.`);
 		else if (mod.settings.enabled) msg(`SuperFlex on: the server sees you ${height()} higher. /8 flex turns it off.`);
@@ -783,6 +1128,7 @@ module.exports = function SuperFlex(mod) {
 		lastLoc = null;
 		lastOutName = null;
 		resetIndicator();
+		resetInstant();
 		pushState();
 	});
 
@@ -797,6 +1143,7 @@ module.exports = function SuperFlex(mod) {
 			try { mod.send('S_ABNORMALITY_END', '*', { target: mod.game.me.gameId, id: indicatorShown }); } catch (e) { /* connection gone */ }
 		}
 		resetIndicator();
+		resetInstant();
 		active = false;
 		stopHotkey(false);
 		unregisterUiKey();

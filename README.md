@@ -31,6 +31,7 @@ Toolbox (/8) | What it does
 **flex hotkey `key`** / **flex hotkey off** | Sets the game hotkey / turns it off. Without a key: starts it again.
 **flex hotkeymode toggle** / **hold** | How the hotkey works.
 **flex uihotkey `keys`** / **flex uihotkey off** | Sets the window key (default `Control+Shift+I`).
+**flex instant** | Turns instant height on or off (on by default).
 **flex ind** | Turns the buff icon on or off.
 **flex ind `id`** | Shows that buff's icon instead (default `99070034`, Feather Fall).
 
@@ -42,7 +43,8 @@ Toolbox (/8) | What it does
 - Where you aim a ground skill is not raised, so your own area attacks still land.
 - It works on the connection itself: the height is added after every other mod has seen the message, so other mods (Ping-Remover, Memeslash, Speedster, Teleport, ...) keep working with your real height, and positions they send are raised too.
 - When the server repeats your raised position back (skill steps, dashes, revive), the height is taken off again before your game or any mod sees it. Server moves to a new spot (pulls, teleports, a new zone) are left alone.
-- If you are standing still when you switch it on or off or change the height, it tells the server at once. Otherwise the change goes with your next move or skill.
+- **Instant height** (on by default): switching on or off, pressing or letting go of the hold key, or changing the height tells the server at once, whatever you are doing: standing or running, in the middle of a skill (at the spot the skill has carried you to), knocked down or staggered. While SuperFlex is on and the server moves you itself (a pull, knockback, stun, teleport, revive, new zone), your raised spot is sent again straight away. It waits a moment only while a skill you just pressed has not started and while you are in the air; nothing is sent while dead, flying a mount, climbing or feared. `/8 flex instant` (or the window) turns it off: then the server is told at once only when you stand still, otherwise with your next move or skill.
+- Knockdown positions are lowered for your game too, so you never see yourself thrown up high.
 
 ## Things to know
 

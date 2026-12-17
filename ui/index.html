@@ -126,12 +126,16 @@
 
     <div class="section-title">Height</div>
     <div class="card">
-        <div class="label">How much higher the server sees you<small>Only the server sees it; your own screen stays normal. Takes effect at once if you stand still, otherwise with your next move or skill.</small></div>
+        <div class="label">How much higher the server sees you<small>Only the server sees it; your own screen stays normal. Takes effect at once (with Instant height off: at once only if you stand still).</small></div>
         <div class="slider-row">
             <input id="r_height" type="range" min="10" max="2000" step="10" title="Steps of 10; type any height from 1 to 2000 in the box">
             <input id="n_height" type="number" min="1" max="2000" step="1">
         </div>
         <div id="presets" class="presets"></div>
+        <div class="row">
+            <div class="label">Instant height<small>The server is told the moment you switch on or off (or press / let go of the hold key): also in the middle of a skill, while knocked down, and again right after a boss pulls or moves you. Off = only when you stand still.</small></div>
+            <div id="t_instant" class="toggle" title="Instant height on / off"></div>
+        </div>
     </div>
 
     <div class="section-title">Hotkey</div>
@@ -220,6 +224,7 @@
         const hk = st.hotkeyStatus || 'off';
         if (!st.hotkey) setState($('hotkeyState'), 'Hotkey: off', 'idle');
         else setState($('hotkeyState'), 'Hotkey ' + st.hotkey + ' (' + st.hotkeyMode + '): ' + hk, hk === 'ready' ? 'ok' : (hk === 'starting' ? 'idle' : 'bad'));
+        $('t_instant').classList.toggle('on', st.instant !== false);
         $('t_showIndicator').classList.toggle('on', st.showIndicator !== false);
         setField($('n_indicatorId'), st.indicatorAbnormalityId || st.indicatorDefault || 99070034);
         if (st.showIndicator === false) setState($('indicatorState'), 'Off', 'idle');
@@ -294,6 +299,11 @@
     bindSave('s_hotkeyMode', 'hotkeyMode');
     bindSave('s_ahkPath', 'ahkPath');
     bindSave('s_uiHotkey', 'uiHotkey');
+    $('t_instant').addEventListener('click', () => {
+        st.instant = st.instant === false;
+        render();
+        ipcRenderer.send('superflex-save', { instant: st.instant });
+    });
     $('t_showIndicator').addEventListener('click', () => {
         st.showIndicator = st.showIndicator === false;
         render();
