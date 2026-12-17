@@ -32,6 +32,7 @@ Toolbox (/8) | What it does
 **flex hotkeymode toggle** / **hold** | How the hotkey works.
 **flex uihotkey `keys`** / **flex uihotkey off** | Sets the window key (default `Control+Shift+I`).
 **flex instant** | Turns instant height on or off (on by default).
+**flex stand** | Turns "stay up while running" on or off (on by default).
 **flex ind** | Turns the buff icon on or off.
 **flex ind `id`** | Shows that buff's icon instead (default `99070034`, Feather Fall).
 
@@ -45,10 +46,12 @@ Toolbox (/8) | What it does
 - When the server repeats your raised position back (skill steps, dashes, revive), the height is taken off again before your game or any mod sees it. Server moves to a new spot (pulls, teleports, a new zone) are left alone.
 - **Instant height** (on by default): switching on or off, pressing or letting go of the hold key, or changing the height tells the server at once, whatever you are doing: standing or running, in the middle of a skill (at the spot the skill has carried you to), knocked down or staggered. While SuperFlex is on and the server moves you itself (a pull, knockback, stun, teleport, revive, new zone), your raised spot is sent again straight away. It waits a moment only while a skill you just pressed has not started and while you are in the air; nothing is sent while dead, flying a mount, climbing or feared. `/8 flex instant` (or the window) turns it off: then the server is told at once only when you stand still, otherwise with your next move or skill.
 - Knockdown positions are lowered for your game too, so you never see yourself thrown up high.
+- **Stay up while running** (on by default): the server keeps your raised height only while you stand. While you run or walk it works out where you are by walking along its own ground map from where you started, so outdoors you were back on the ground for hits. So while SuperFlex is on, every run or walk message is followed straight away by a "standing here" message at the same raised spot: the run still goes first (it cancels a skill as before), then the server has you standing, up high. `/8 flex stand` (or the window) turns it off. Not while swimming or on a shuttle.
 
 ## Things to know
 
-- Other people see you higher up and jumping around, and they cannot hit you in PvP either.
+- Other people see you higher up and jumping around (with "stay up while running" also moving in small jumps), and they cannot hit you in PvP either.
+- The server still moves you along its ground while a skill carries you or a knockback slides you; you are on the ground for hits during that.
 - Not everything goes by height: room-wide mechanics and debuffs put on the whole party can still get you.
 - Invincible Mode (HSDN) does the same thing and also uses Ctrl+Shift+I for its window. With both raising you, you go up by both heights; SuperFlex warns you at login if Invincible Mode is switched on. If another mod already has the window key, SuperFlex does not take it and says so; `/8 flex ui` always works.
 - The server's speed check sees each switch on or off as one jump of that height.

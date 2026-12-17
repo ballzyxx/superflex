@@ -14,6 +14,7 @@ const DefaultSettings = {
 	showIndicator: true,       // 1.2.0: buff icon only you see while SuperFlex is on
 	indicatorAbnormalityId: 99070034, // Feather Fall
 	instant: true,             // 1.3.0: tell the server at once in any state (skills, knockdowns, after pulls)
+	stand: true,               // 1.4.0: a stop after each run / walk message, so the server keeps you up while you run
 };
 
 const okKey = v => typeof v === 'string' && v.length <= 40 && /^[A-Za-z0-9_+^!#*~$<>& -]*$/.test(v) && !v.includes('::');
@@ -34,6 +35,7 @@ module.exports = function MigrateSettings(fromVer, toVer, settings) {
 	for (const k of ['uiWidth', 'uiHeight']) if (Number.isFinite(settings[k]) && settings[k] >= 300 && settings[k] <= 4000) out[k] = Math.round(settings[k]);
 	if (typeof settings.showIndicator === 'boolean') out.showIndicator = settings.showIndicator;
 	if (typeof settings.instant === 'boolean') out.instant = settings.instant;
+	if (typeof settings.stand === 'boolean') out.stand = settings.stand;
 	if (Number.isInteger(settings.indicatorAbnormalityId) && settings.indicatorAbnormalityId >= 1 && settings.indicatorAbnormalityId <= 0x7fffffff) out.indicatorAbnormalityId = settings.indicatorAbnormalityId;
 	return out;
 };

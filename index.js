@@ -28,6 +28,12 @@
 // stun, teleport, revive, new zone), your raised spot is sent again straight away. Waits only while a skill you asked
 // for has not started yet and while you are in the air; nothing while dead, flying a mount or climbing.
 // Knockdown positions inside hit messages (S_EACH_SKILL_RESULT) are lowered for your game too. /8 flex instant = off.
+//
+// 1.4.0 (§212): standing while running. The server keeps a raised height only for a standing spot: for a run or walk
+// message it works out where you are by walking its own ground map from where you started (Creature::GetRealPos), so
+// outdoors you were back on the ground for hits while running. Now, while SuperFlex is on, every run / walk message
+// is followed straight away by a stop message at the same raised spot: the run still goes first (so it cancels a skill
+// as before), then the stop puts you back to standing, raised. /8 flex stand = off. Not while swimming or on a shuttle.
 
 const path = require('path');
 const fs = require('fs');
@@ -111,6 +117,7 @@ const REACTION_MAX_MS = 6000;
 const MAX_TRAVEL = 1500;            // a skill or knockback never carries you further than this (guard for odd data)
 const AIR_TYPES = new Set([2, 5, 6, 10]);  // C_PLAYER_LOCATION types while jumping / falling
 const KEEP_TYPES = new Set([0, 1, 8, 9]);  // running, walking, swimming: re-send with the same type
+const RUN_TYPES = new Set([0, 1]);         // running, walking: followed by a stop while SuperFlex is on (1.4.0)
 const PROBE_A = 0x1122334455667788n, PROBE_B = 0x0f1e2d3c4b5a6978n;
 const AHK_DEFAULTS = ['%ProgramFiles%\\AutoHotkey\\v2\\AutoHotkey64.exe', '%ProgramFiles%\\AutoHotkey\\v2\\AutoHotkey.exe',
 	'%ProgramFiles%\\AutoHotkey\\AutoHotkey64.exe', '%ProgramFiles%\\AutoHotkey\\AutoHotkey.exe'];
@@ -160,6 +167,8 @@ module.exports = function SuperFlex(mod) {
 	// What the server was last told: your real spot and how much it was raised by.
 	let sent = null;        // { x, y, z, offset }
 	let lastLoc = null;     // last C_PLAYER_LOCATION (real values), for the position refresh
+	let standAfter = null;  // 1.4.0: the stop message to send right after the run message being sent now
+	let standCount = 0;     // stops sent after run messages since the mod loaded (status)
 	let lastOutName = null; // name of the last position message sent
 	let lastSkillAt = 0;
 	let errorShown = false;
@@ -259,7 +268,12 @@ module.exports = function SuperFlex(mod) {
 		if (!offset) return data;
 
 		for (const f of info.fields) if (isVec(ev[f])) ev[f].z += offset;
-		return d.protocol.write(info.id, ev);
+		const out = d.protocol.write(info.id, ev);
+		// 1.4.0: a run / walk makes the server walk you along its ground map; a stop right after keeps you standing, raised
+		if (info.name === 'C_PLAYER_LOCATION' && standOn() && RUN_TYPES.has(Number(ev.type)) && !ev.inShuttle) {
+			standAfter = d.protocol.write(info.id, Object.assign({}, ev, { type: STOP_TYPE, dest: copyVec(ev.loc), jumpDistance: 0 }));
+		}
+		return out;
 	}
 
 	// ---- incoming: take the height back off where the server repeats it ----
@@ -329,10 +343,17 @@ module.exports = function SuperFlex(mod) {
 	const origSend = conn.sendServer;
 	const ownSend = Object.prototype.hasOwnProperty.call(conn, 'sendServer');
 	function sendServer(data) {
+		standAfter = null;
 		if (active) {
 			try { data = raise(data); } catch (e) { reportError('raising a position', e); }
 		}
-		return origSend.call(conn, data);
+		const res = origSend.call(conn, data);
+		if (standAfter) { // right behind the run message, so nothing comes between them
+			const stop = standAfter;
+			standAfter = null;
+			try { origSend.call(conn, stop); standCount++; } catch (e) { reportError('sending your standing spot', e); }
+		}
+		return res;
 	}
 	conn.sendServer = sendServer;
 
@@ -365,6 +386,7 @@ module.exports = function SuperFlex(mod) {
 
 	// ---- instant height (1.3.0): tell the server at once, in whatever state you are ----
 	const instantOn = () => mod.settings.instant !== false;
+	const standOn = () => mod.settings.stand !== false;
 	function setSpot(loc, w, fromMove = false) {
 		if (!isVec(loc)) return;
 		const ww = Number(w);
@@ -611,6 +633,7 @@ module.exports = function SuperFlex(mod) {
 		msg(hotkeyLine());
 		msg(indicatorLine());
 		msg(instantLine());
+		msg(standLine());
 		if (mod.settings.enabled && invincibleModeOn()) msg(INV_WARNING);
 	}
 
@@ -656,6 +679,11 @@ module.exports = function SuperFlex(mod) {
 		return instantOn()
 			? 'Instant height: on (the server is told at once, also in skills, knockdowns and after pulls; /8 flex instant turns it off).'
 			: 'Instant height: off (the server is told at once only when you stand still; /8 flex instant turns it on).';
+	}
+	function standLine() {
+		return standOn()
+			? `Standing while running: on (while SuperFlex is on, each run step is followed by a standing message, so the server keeps you up while you run${standCount ? `; ${standCount} sent so far` : ''}; /8 flex stand turns it off).`
+			: 'Standing while running: off (while you run, the server puts you on its ground map; /8 flex stand turns it on).';
 	}
 	function indicatorLine() {
 		if (mod.settings.showIndicator === false) return 'Buff icon: off (/8 flex ind turns it on).';
@@ -926,7 +954,7 @@ module.exports = function SuperFlex(mod) {
 			hotkey: String(mod.settings.hotkey || ''), hotkeyMode: hotkeyMode(), ahkPath: String(mod.settings.ahkPath || ''), hotkeyStatus,
 			uiHotkey: String(mod.settings.uiHotkey || ''), uiKeyStatus, invincible: invincibleModeOn(),
 			showIndicator: mod.settings.showIndicator !== false, indicatorAbnormalityId: indicatorId() || INDICATOR_DEFAULT,
-			indicatorDefault: INDICATOR_DEFAULT, indicatorShown: !!indicatorShown, instant: instantOn(),
+			indicatorDefault: INDICATOR_DEFAULT, indicatorShown: !!indicatorShown, instant: instantOn(), stand: standOn(),
 		};
 	}
 	function pushState() {
@@ -996,6 +1024,7 @@ module.exports = function SuperFlex(mod) {
 		const s = mod.settings;
 		const before = { hotkey: s.hotkey, hotkeyMode: hotkeyMode(), ahkPath: s.ahkPath, uiHotkey: s.uiHotkey };
 		if (typeof patch.instant === 'boolean') s.instant = patch.instant;
+		if (typeof patch.stand === 'boolean') s.stand = patch.stand;
 		if (typeof patch.showIndicator === 'boolean') s.showIndicator = patch.showIndicator;
 		if (patch.indicatorAbnormalityId !== undefined) {
 			const raw = String(patch.indicatorAbnormalityId).trim();
@@ -1026,7 +1055,7 @@ module.exports = function SuperFlex(mod) {
 	// ---- chat commands ----
 	const HELP = 'SuperFlex commands: /8 flex (on/off), /8 flex on, /8 flex off, /8 flex h [number] (height), /8 flex s (status), '
 		+ '/8 flex ui (window), /8 flex hotkey [key or off], /8 flex hotkeymode toggle|hold, /8 flex uihotkey [keys or off], '
-		+ '/8 flex ind (buff icon on/off), /8 flex ind [buff id], /8 flex instant (instant height on/off).';
+		+ '/8 flex ind (buff icon on/off), /8 flex ind [buff id], /8 flex instant (instant height on/off), /8 flex stand (standing while running on/off).';
 	mod.command.add(['flex', 'superflex'], (...args) => {
 		const a = String(args[0] || '').toLowerCase();
 		const rest = args.slice(1).join(' ').trim();
@@ -1072,6 +1101,12 @@ module.exports = function SuperFlex(mod) {
 			const m = String(args[1] || '').toLowerCase();
 			applyPatch({ instant: m === 'on' ? true : m === 'off' ? false : !instantOn() });
 			msg(instantLine());
+			return;
+		}
+		if (a === 'stand') {
+			const m = String(args[1] || '').toLowerCase();
+			applyPatch({ stand: m === 'on' ? true : m === 'off' ? false : !standOn() });
+			msg(standLine());
 			return;
 		}
 		if (a === 'ind' || a === 'indicator' || a === 'icon') {

@@ -136,6 +136,10 @@
             <div class="label">Instant height<small>The server is told the moment you switch on or off (or press / let go of the hold key): also in the middle of a skill, while knocked down, and again right after a boss pulls or moves you. Off = only when you stand still.</small></div>
             <div id="t_instant" class="toggle" title="Instant height on / off"></div>
         </div>
+        <div class="row">
+            <div class="label">Stay up while running<small>The server keeps your height only while you stand: while you run it puts you on its ground. On = each running step is followed by a standing message, so the server keeps you up while you run. Other people see you move in small jumps.</small></div>
+            <div id="t_stand" class="toggle" title="Stay up while running on / off"></div>
+        </div>
     </div>
 
     <div class="section-title">Hotkey</div>
@@ -225,6 +229,7 @@
         if (!st.hotkey) setState($('hotkeyState'), 'Hotkey: off', 'idle');
         else setState($('hotkeyState'), 'Hotkey ' + st.hotkey + ' (' + st.hotkeyMode + '): ' + hk, hk === 'ready' ? 'ok' : (hk === 'starting' ? 'idle' : 'bad'));
         $('t_instant').classList.toggle('on', st.instant !== false);
+        $('t_stand').classList.toggle('on', st.stand !== false);
         $('t_showIndicator').classList.toggle('on', st.showIndicator !== false);
         setField($('n_indicatorId'), st.indicatorAbnormalityId || st.indicatorDefault || 99070034);
         if (st.showIndicator === false) setState($('indicatorState'), 'Off', 'idle');
@@ -303,6 +308,11 @@
         st.instant = st.instant === false;
         render();
         ipcRenderer.send('superflex-save', { instant: st.instant });
+    });
+    $('t_stand').addEventListener('click', () => {
+        st.stand = st.stand === false;
+        render();
+        ipcRenderer.send('superflex-save', { stand: st.stand });
     });
     $('t_showIndicator').addEventListener('click', () => {
         st.showIndicator = st.showIndicator === false;
