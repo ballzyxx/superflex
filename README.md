@@ -1,0 +1,46 @@
+# SuperFlex
+
+Made for the Bloodmoon TERA server by ballzyxx. Toolbox updates this mod from https://github.com/ballzyxx/superflex.
+
+The server decides what hits you from where it thinks you are. While SuperFlex is on, every message that tells the server where you stand goes out higher than you really are (350 by default), so attacks pass under you. Your own screen stays normal.
+
+## Window
+
+**Ctrl+Shift+I** (or `/8 flex ui`) opens a window like Speedster's: on/off, the height (slider, number, quick buttons 150 / 250 / 350 / 500 / 1000), the game hotkey, and the window key. Changes save at once.
+
+## Game hotkey
+
+Set any key in the window or with `/8 flex hotkey F6` (mouse 4 = `XButton1`, mouse 5 = `XButton2`). It runs through AutoHotkey v2, like Speedster's hotkey, and works only while the TERA window is in front; the key still reaches the game.
+
+- **toggle**: each press switches SuperFlex on or off.
+- **hold**: SuperFlex is on only while you hold the key.
+
+## Commands
+
+Toolbox (/8) | What it does
+--- | ---
+**flex** | Turns SuperFlex on or off.
+**flex on** / **flex off** | Turns it on / off.
+**flex h `number`** | Sets the height (1 to 2000, default 350).
+**flex s** | Shows whether it is on, the height, what the server has you at, and the keys.
+**flex ui** | Opens the window.
+**flex hotkey `key`** / **flex hotkey off** | Sets the game hotkey / turns it off. Without a key: starts it again.
+**flex hotkeymode toggle** / **hold** | How the hotkey works.
+**flex uihotkey `keys`** / **flex uihotkey off** | Sets the window key (default `Control+Shift+I`).
+
+`superflex` works in place of `flex` too.
+
+## How it works
+
+- It adds the height to 13 messages your game sends with your position: moving, flying, the end of climbing, the 6 kinds of skill start, the 2 position updates during skills and dashes, using an item, and knock-backs.
+- Where you aim a ground skill is not raised, so your own area attacks still land.
+- It works on the connection itself: the height is added after every other mod has seen the message, so other mods (Ping-Remover, Memeslash, Speedster, Teleport, ...) keep working with your real height, and positions they send are raised too.
+- When the server repeats your raised position back (skill steps, dashes, revive), the height is taken off again before your game or any mod sees it. Server moves to a new spot (pulls, teleports, a new zone) are left alone.
+- If you are standing still when you switch it on or off or change the height, it tells the server at once. Otherwise the change goes with your next move or skill.
+
+## Things to know
+
+- Other people see you higher up and jumping around, and they cannot hit you in PvP either.
+- Not everything goes by height: room-wide mechanics and debuffs put on the whole party can still get you.
+- Invincible Mode (HSDN) does the same thing and also uses Ctrl+Shift+I for its window. With both raising you, you go up by both heights; SuperFlex warns you at login if Invincible Mode is switched on. If another mod already has the window key, SuperFlex does not take it and says so; `/8 flex ui` always works.
+- The server's speed check sees each switch on or off as one jump of that height.

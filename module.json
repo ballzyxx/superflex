@@ -1,0 +1,19 @@
+{
+    "name": "superflex",
+    "author": "ballzyxx",
+    "description": "SuperFlex: the server sees you higher than you are (350 by default), so attacks pass under you. Window: Ctrl+Shift+I or /8 flex ui",
+    "version": "1.1.0",
+    "options": {
+        "cliName": "SuperFlex",
+        "guiName": "SuperFlex",
+        "settingsFile": "config.json",
+        "settingsVersion": 2,
+        "settingsMigrator": "settings_migrator.js"
+    },
+    "servers": [
+        "https://raw.githubusercontent.com/ballzyxx/superflex/main/"
+    ],
+    "supportUrl": [
+        "https://github.com/ballzyxx/superflex/issues"
+    ]
+}

@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>SuperFlex</title>
+<style>
+    :root {
+        --bg: #10131a;
+        --panel: #171c26;
+        --panel-2: #10151d;
+        --border: #2c3444;
+        --text: #e7edf6;
+        --muted: #8d97aa;
+        --accent: #b48cff;
+        --accent-2: #7ee0ff;
+        --on: #67f0a4;
+        --off: #ff6d6d;
+        --warn: #ffb25a;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+        margin: 0; padding: 0; height: 100%;
+        font-family: Bahnschrift, 'Segoe UI', sans-serif;
+        font-size: 13px;
+        background:
+            radial-gradient(900px 300px at 110% -20%, rgba(180, 140, 255, 0.16), transparent 55%),
+            linear-gradient(180deg, #171b24 0%, var(--bg) 42%);
+        color: var(--text);
+        user-select: none;
+        overflow: auto;
+    }
+    .lift { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 0; }
+    .lift span {
+        position: absolute; bottom: -10%; width: 1px; height: 26%;
+        background: linear-gradient(0deg, transparent, rgba(126, 224, 255, 0.08) 25%, rgba(180, 140, 255, 0.8), transparent);
+        animation: rise 6s linear infinite; opacity: 0.25;
+    }
+    .lift span:nth-child(1) { left: 12%; }
+    .lift span:nth-child(2) { left: 34%; height: 18%; animation-delay: -2s; animation-duration: 7s; }
+    .lift span:nth-child(3) { left: 58%; height: 30%; animation-delay: -3.4s; }
+    .lift span:nth-child(4) { left: 81%; height: 16%; animation-delay: -1.1s; animation-duration: 5s; }
+    body.live .lift span { opacity: 0.75; animation-duration: 1.6s; }
+    @keyframes rise { from { transform: translateY(0); } to { transform: translateY(-520%); } }
+    .wrap { position: relative; z-index: 1; padding: 14px; min-height: 100%; }
+    h1 { margin: 0 0 14px 0; font-size: 18px; font-weight: 600; letter-spacing: 1.6px; text-transform: uppercase; color: var(--accent); }
+    .pill {
+        display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 11px; font-weight: 600;
+        letter-spacing: 0.6px; margin-left: 8px; vertical-align: middle;
+    }
+    .pill.on { background: rgba(103, 240, 164, 0.12); color: var(--on); border: 1px solid var(--on); animation: pulse 1.8s ease-in-out infinite; }
+    .pill.off { background: rgba(255, 109, 109, 0.12); color: var(--off); border: 1px solid var(--off); }
+    .pill.height { color: #160f24; background: linear-gradient(90deg, var(--accent), #e6d8ff 45%, var(--accent-2)); }
+    @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(103, 240, 164, 0); } 50% { box-shadow: 0 0 12px 1px rgba(103, 240, 164, 0.45); } }
+    .section-title { margin: 14px 0 6px 2px; font-size: 11px; letter-spacing: 1.4px; text-transform: uppercase; color: var(--muted); }
+    .card {
+        position: relative; background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), transparent 36%), var(--panel);
+        border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px 10px 14px; margin-bottom: 10px; overflow: hidden;
+    }
+    .card::before {
+        content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px;
+        background: linear-gradient(180deg, var(--accent), var(--accent-2)); opacity: 0.45;
+    }
+    .card:hover { border-color: #465066; }
+    .card:hover::before { opacity: 1; box-shadow: 0 0 12px var(--accent); }
+    .row { display: flex; align-items: center; justify-content: space-between; padding: 7px 0; gap: 10px; }
+    .row + .row { border-top: 1px solid rgba(44, 52, 68, 0.9); }
+    .label { flex: 1; font-size: 12px; }
+    .label.big { font-size: 15px; font-weight: 600; }
+    .label small { display: block; color: var(--muted); font-size: 11px; font-weight: normal; margin-top: 2px; font-family: 'Segoe UI', sans-serif; }
+    .toggle {
+        position: relative; width: 42px; height: 22px; background: #0c1016; border: 1px solid var(--border);
+        border-radius: 999px; cursor: pointer; flex-shrink: 0; transition: background 0.25s, border-color 0.25s, box-shadow 0.25s;
+    }
+    .toggle.big { width: 58px; height: 30px; }
+    .toggle::after {
+        content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; background: #6d7688; border-radius: 50%;
+        transition: transform 0.28s cubic-bezier(.2, .9, .2, 1), background 0.2s;
+    }
+    .toggle.big::after { width: 24px; height: 24px; }
+    .toggle.on { background: linear-gradient(90deg, #2c1a4a, #245064); border-color: var(--accent); box-shadow: 0 0 14px rgba(180, 140, 255, 0.3); }
+    .toggle.on::after { transform: translateX(20px); background: var(--accent); }
+    .toggle.big.on::after { transform: translateX(28px); }
+    input[type="number"], input[type="text"], select {
+        background: var(--panel-2); border: 1px solid var(--border); color: var(--text); border-radius: 8px;
+        padding: 5px 8px; font-family: inherit; font-size: 12px;
+    }
+    input[type="number"] { width: 80px; text-align: right; }
+    input[type="text"] { width: 150px; }
+    input.wide { width: 100%; margin-top: 6px; }
+    input:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(180, 140, 255, 0.15); }
+    .slider-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+    input[type="range"] { flex: 1; accent-color: var(--accent); height: 18px; }
+    .presets { display: flex; gap: 6px; flex-wrap: wrap; padding: 4px 0 6px 0; }
+    button {
+        background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+        padding: 5px 12px; font-family: inherit; font-size: 12px; cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    button.sel { border-color: var(--accent); color: var(--accent); box-shadow: 0 0 10px rgba(180, 140, 255, 0.25); }
+    button.primary { background: linear-gradient(90deg, #3a2463, #23506a); border-color: var(--accent); }
+    .state { font-size: 11px; margin-top: 4px; font-family: 'Segoe UI', sans-serif; }
+    .state.ok { color: var(--on); }
+    .state.idle { color: var(--muted); }
+    .state.bad { color: var(--warn); }
+    .warn { color: var(--warn); font-size: 11px; font-family: 'Segoe UI', sans-serif; padding: 6px 0 2px 0; }
+    .hidden { display: none; }
+    code { color: var(--accent-2); font-family: Consolas, monospace; }
+    .footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; }
+    .hint { color: var(--muted); font-size: 11px; font-family: 'Segoe UI', sans-serif; }
+</style>
+</head>
+<body>
+<div class="lift"><span></span><span></span><span></span><span></span></div>
+<div class="wrap">
+    <h1>SuperFlex <span id="statusPill" class="pill off">OFF</span><span id="heightPill" class="pill height">350</span></h1>
+
+    <div class="card">
+        <div class="row">
+            <div class="label big">SuperFlex<small id="where">Not in the game yet</small></div>
+            <div id="t_enabled" class="toggle big" title="On / off"></div>
+        </div>
+        <div id="invWarn" class="warn hidden">Invincible Mode is switched on too. If you also turn on its invincibility, you go up by both heights. <code>/8 inv</code> turns it off.</div>
+    </div>
+
+    <div class="section-title">Height</div>
+    <div class="card">
+        <div class="label">How much higher the server sees you<small>Only the server sees it; your own screen stays normal. Takes effect at once if you stand still, otherwise with your next move or skill.</small></div>
+        <div class="slider-row">
+            <input id="r_height" type="range" min="10" max="2000" step="10" title="Steps of 10; type any height from 1 to 2000 in the box">
+            <input id="n_height" type="number" min="1" max="2000" step="1">
+        </div>
+        <div id="presets" class="presets"></div>
+    </div>
+
+    <div class="section-title">Hotkey</div>
+    <div class="card">
+        <div class="row">
+            <div class="label">Game hotkey<small>Works only while the TERA window is in front. Examples: <code>F6</code>, <code>XButton1</code> (mouse 4), <code>XButton2</code> (mouse 5), <code>-</code>, <code>Numpad0</code>. Blank = off.</small></div>
+            <input id="s_hotkey" type="text" placeholder="(off)" spellcheck="false">
+        </div>
+        <div class="row">
+            <div class="label">Hotkey mode<small><b>toggle</b>: each press switches SuperFlex on / off. <b>hold</b>: on only while you hold the key.</small></div>
+            <select id="s_hotkeyMode">
+                <option value="toggle">toggle</option>
+                <option value="hold">hold</option>
+            </select>
+        </div>
+        <div class="row">
+            <div class="label">AutoHotkey v2<small>The hotkey runs through AutoHotkey v2, like Speedster's. Its program:</small>
+                <input id="s_ahkPath" class="wide" type="text" spellcheck="false">
+                <div id="hotkeyState" class="state idle">Hotkey: off</div>
+            </div>
+        </div>
+        <div class="row">
+            <div class="label"><small>If the hotkey stops working, start it again.</small></div>
+            <button id="btn_reloadhk">Restart hotkey</button>
+        </div>
+    </div>
+
+    <div class="section-title">Window</div>
+    <div class="card">
+        <div class="row">
+            <div class="label">Window key<small>Opens / closes this window. While the Toolbox runs, other programs don't get this key. Blank = off (then <code>/8 flex ui</code>).</small>
+                <div id="uiKeyState" class="state idle"></div>
+            </div>
+            <input id="s_uiHotkey" type="text" placeholder="(off)" spellcheck="false">
+        </div>
+    </div>
+
+    <div class="footer">
+        <span id="hint" class="hint">Changes save automatically.</span>
+        <button id="btn_close" class="primary">Close</button>
+    </div>
+</div>
+<script>
+    const { ipcRenderer } = require('electron');
+    const $ = id => document.getElementById(id);
+    let st = { enabled: false, height: 350, min: 1, max: 2000, presets: [] };
+
+    const clampH = v => Math.round(Math.max(st.min || 1, Math.min(st.max || 2000, Number(v) || 0)));
+    const typing = el => el === document.activeElement && (el.tagName === 'INPUT' || el.tagName === 'SELECT');
+    let dragging = false;
+    function setField(el, v) { if (!typing(el) && !(el === $('r_height') && dragging)) el.value = v; }
+
+    function setState(el, text, kind) { el.textContent = text; el.className = 'state ' + kind; }
+
+    function render() {
+        $('t_enabled').classList.toggle('on', !!st.enabled);
+        const pill = $('statusPill');
+        pill.textContent = st.enabled ? 'ON' : 'OFF';
+        pill.className = 'pill ' + (st.enabled ? 'on' : 'off');
+        document.body.classList.toggle('live', !!st.enabled);
+        if (!dragging) $('heightPill').textContent = st.height + ' up';
+        const w = String(st.where || '');
+        $('where').textContent = st.inGame && w ? (w.charAt(0).toUpperCase() + w.slice(1) + '.') : 'Not in the game yet.';
+        $('invWarn').classList.toggle('hidden', !(st.enabled && st.invincible));
+        setField($('r_height'), st.height);
+        setField($('n_height'), st.height);
+        renderPresets();
+        setField($('s_hotkey'), st.hotkey || '');
+        setField($('s_hotkeyMode'), st.hotkeyMode || 'toggle');
+        setField($('s_ahkPath'), st.ahkPath || '');
+        setField($('s_uiHotkey'), st.uiHotkey || '');
+        const hk = st.hotkeyStatus || 'off';
+        if (!st.hotkey) setState($('hotkeyState'), 'Hotkey: off', 'idle');
+        else setState($('hotkeyState'), 'Hotkey ' + st.hotkey + ' (' + st.hotkeyMode + '): ' + hk, hk === 'ready' ? 'ok' : (hk === 'starting' ? 'idle' : 'bad'));
+        const uk = st.uiKeyStatus || 'off';
+        if (!st.uiHotkey) setState($('uiKeyState'), 'Off: /8 flex ui opens this window', 'idle');
+        else setState($('uiKeyState'), st.uiHotkey + ': ' + uk, uk === 'ready' ? 'ok' : 'bad');
+        $('hint').textContent = 'Changes save automatically. ' + (st.uiHotkey && uk === 'ready' ? st.uiHotkey + ' opens / closes this window.' : '/8 flex ui opens this window.');
+    }
+    function renderPresets() {
+        const box = $('presets');
+        const sig = JSON.stringify(st.presets || []);
+        if (box.dataset.sig !== sig) {
+            box.dataset.sig = sig;
+            box.textContent = '';
+            for (const p of st.presets || []) {
+                const b = document.createElement('button');
+                b.textContent = String(p);
+                b.dataset.h = String(p);
+                b.addEventListener('click', () => sendHeight(p, true));
+                box.append(b);
+            }
+        }
+        for (const b of box.children) b.classList.toggle('sel', Number(b.dataset.h) === Number(st.height));
+    }
+
+    // height: live while dragging (at most ~10 a second), saved and sent to the server when let go
+    let hTimer = null, hQueued = null, hSentAt = 0;
+    function flushHeight() {
+        clearTimeout(hTimer); hTimer = null;
+        if (hQueued === null) return;
+        hSentAt = Date.now();
+        ipcRenderer.send('superflex-height', hQueued, false);
+        hQueued = null;
+    }
+    function sendHeight(v, final) {
+        const h = clampH(v);
+        $('heightPill').textContent = h + ' up';
+        if (final) {
+            clearTimeout(hTimer); hTimer = null; hQueued = null;
+            st.height = h;
+            ipcRenderer.send('superflex-height', h, true);
+            render();
+            return;
+        }
+        hQueued = h;
+        const wait = 100 - (Date.now() - hSentAt);
+        if (wait <= 0) flushHeight();
+        else if (!hTimer) hTimer = setTimeout(flushHeight, wait);
+    }
+    const range = $('r_height');
+    range.addEventListener('pointerdown', () => { dragging = true; });
+    range.addEventListener('input', () => { $('n_height').value = range.value; sendHeight(range.value, false); });
+    range.addEventListener('change', () => { dragging = false; sendHeight(range.value, true); });
+    const num = $('n_height');
+    num.addEventListener('change', () => sendHeight(num.value, true));
+    num.addEventListener('keydown', e => { if (e.key === 'Enter') num.blur(); });
+
+    $('t_enabled').addEventListener('click', () => {
+        st.enabled = !st.enabled;
+        render();
+        ipcRenderer.send('superflex-toggle', st.enabled);
+    });
+
+    function bindSave(id, key) {
+        const el = $(id);
+        el.addEventListener('change', () => ipcRenderer.send('superflex-save', { [key]: el.value }));
+        if (el.tagName === 'INPUT') el.addEventListener('keydown', e => { if (e.key === 'Enter') el.blur(); });
+    }
+    bindSave('s_hotkey', 'hotkey');
+    bindSave('s_hotkeyMode', 'hotkeyMode');
+    bindSave('s_ahkPath', 'ahkPath');
+    bindSave('s_uiHotkey', 'uiHotkey');
+    $('btn_reloadhk').addEventListener('click', () => ipcRenderer.send('superflex-reloadhk'));
+    $('btn_close').addEventListener('click', () => ipcRenderer.send('superflex-close'));
+
+    ipcRenderer.on('superflex-state', (e, s) => {
+        if (!s || typeof s !== 'object') return;
+        st = Object.assign({}, st, s);
+        render();
+    });
+    render();
+    ipcRenderer.send('superflex-ready');
+</script>
+</body>
+</html>

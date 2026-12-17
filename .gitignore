@@ -1,0 +1,4 @@
+# your own settings and the hotkey watcher's temporary script (not part of the mod)
+/config.json
+module.config.json
+/ahk/hotkey.runtime.*.ahk
